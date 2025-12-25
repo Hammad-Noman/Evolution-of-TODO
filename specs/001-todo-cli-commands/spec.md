@@ -11,7 +11,7 @@
 
 User wants to quickly create a new Todo item with a title and optionally define its priority.
 
-**Why this priority**: Core requirement for any todo system - without ability to create tasks, the system provides no value.
+**Why this priority**: Core requirement for any todo system - without ability to create tasks, system provides no value.
 
 **Independent Test**: Can be fully tested by creating a task with various priority levels and verifying it appears in subsequent list command.
 
@@ -29,7 +29,7 @@ User wants to view all current tasks to understand what needs to be done.
 
 **Why this priority**: Essential user need - without visibility of tasks, users cannot manage their work effectively.
 
-**Independent Test**: Can be fully tested by populating the task list and verifying correct display format and filtering.
+**Independent Test**: Can be fully tested by populating task list and verifying correct display format and filtering.
 
 **Acceptance Scenarios**:
 
@@ -165,6 +165,64 @@ User wants to correct a typo or change priority of an existing task.
 - Code follows Clean Code principles from constitution (SOLID, DRY, KISS)
 - Easy to extend with new commands or features
 - Clear separation between CLI input handling and business logic
+
+## Implementation Verification Framework
+
+### Project Setup & Configuration
+
+- [ ] Initialize project with uv (or standard venv)
+- [ ] Create pyproject.toml with dependencies: typer, rich (optional for tables), pytest
+- [ ] Configure ruff and black (line length 88) in pyproject.toml
+- [ ] Create directory structure: app/ (core logic), tests/ (integration/unit)
+
+### Core Entities (In-Memory)
+
+- [ ] Define Task data class/model with fields: id (int), title (str), priority (int, default=2), is_complete (bool)
+- [ ] Create a global InMemoryStore (singleton pattern or module-level list) to hold Task objects
+- [ ] Implement helper: generate_id() to auto-increment IDs
+
+### Business Logic (Controller Layer)
+
+- [ ] Implement add_task(title, priority) → Returns Task
+- [ ] Implement get_all_tasks() → Returns List[Task]
+- [ ] Implement complete_task(task_id) → Returns Task or raises ValueError
+- [ ] Implement delete_task(task_id) → Returns bool or raises ValueError
+- [ ] Implement update_task(task_id, title=None, priority=None) → Returns Task
+
+### CLI Implementation (Typer)
+
+- [ ] Command add: Accepts title (arg) and --priority (opt). Prints success message
+- [ ] Command list: Lists all tasks. Handles empty state gracefully. Formats output (ID, Status, Priority, Title)
+- [ ] Command complete: Accepts task_id. Handles "not found" errors
+- [ ] Command delete: Accepts task_id. Handles "not found" errors
+- [ ] Command update: Accepts task_id and optional --title/--priority. Handles no arguments gracefully
+
+### Testing (100% Critical Path Coverage)
+
+#### Unit Tests
+
+- [ ] Test all Controller Layer functions for success and error cases (invalid ID, defaults)
+- [ ] Test Task data class for field validation
+
+#### Integration Tests
+
+- [ ] Test full CLI flows using typer.testing.CliRunner:
+  - Scenario: Add → List → Update → Complete → Delete
+- [ ] Performance Test: Script that runs list with 100 tasks and asserts execution time < 0.1s
+
+### SMART Success Evals (Verification Framework)
+
+Use this table to objectively pass/fail implementation:
+
+| ID | SMART Eval Description | Metric / Pass Criteria | Time-Bound / Limit |
+|----|---------------------|----------------------|-------------------|
+| SE-01 | Verify Installation | Running `python -m app --help` displays all 5 commands (add, list, complete, delete, update) | Immediate |
+| SE-02 | Verify 'Add' Logic | Run add "Test Task" --priority 1. Output must contain "ID: 1" and "Priority: 1" | < 100ms |
+| SE-03 | Verify 'List' Formatting | Run list. Output must contain headers/columns for ID, Status, Priority, Title | < 100ms |
+| SE-04 | Verify State Persistence | Run add "A", then add "B", then list. Output must show 2 distinct items | N/A (Session duration) |
+| SE-05 | Verify Error Handling | Run complete 999 (non-existent). Output must be printed to stderr (or red text) saying "Task not found" | < 100ms |
+| SE-06 | Verify Critical Coverage | Run `pytest --cov=app`. Report must show 100% coverage for app/logic.py (or equivalent controller file) | Test Suite Duration |
+| SE-07 | Verify Performance | Script inserts 100 items, then runs list. Total execution time for list command must be logged. Must be < 0.1s | Test Suite Duration |
 
 ---
 
