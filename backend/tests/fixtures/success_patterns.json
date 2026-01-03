@@ -1,0 +1,205 @@
+[
+  {
+    "input": "Add a task to buy groceries",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "buy groceries"}
+  },
+  {
+    "input": "Create a task: call mom",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "call mom"}
+  },
+  {
+    "input": "I need to schedule a meeting for tomorrow",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "schedule a meeting for tomorrow"}
+  },
+  {
+    "input": "Remind me to water the plants",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "water the plants"}
+  },
+  {
+    "input": "Add high priority task: finish report by Friday",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "finish report", "priority": 1}
+  },
+  {
+    "input": "Create a new todo: read book for 30 minutes",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "read book for 30 minutes"}
+  },
+  {
+    "input": "Set up a task to pay bills next week",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "pay bills"}
+  },
+  {
+    "input": "I want to add \"exercise\" as a task",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "exercise"}
+  },
+  {
+    "input": "Make a note: buy birthday gift",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "buy birthday gift"}
+  },
+  {
+    "input": "Add task with high priority: prepare presentation",
+    "expected_tool": "create_task",
+    "expected_args": {"title": "prepare presentation", "priority": 1}
+  },
+
+  {
+    "input": "Show me my tasks",
+    "expected_tool": "query_tasks",
+    "expected_args": {}
+  },
+  {
+    "input": "What do I need to do today?",
+    "expected_tool": "query_tasks",
+    "expected_args": {}
+  },
+  {
+    "input": "List all incomplete tasks",
+    "expected_tool": "query_tasks",
+    "expected_args": {"is_completed": false}
+  },
+  {
+    "input": "Find tasks with high priority",
+    "expected_tool": "query_tasks",
+    "expected_args": {"priority": 1}
+  },
+  {
+    "input": "Show me tasks about groceries",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "groceries"}
+  },
+  {
+    "input": "What tasks are marked as done?",
+    "expected_tool": "query_tasks",
+    "expected_args": {"is_completed": true}
+  },
+  {
+    "input": "Find low priority tasks",
+    "expected_tool": "query_tasks",
+    "expected_args": {"priority": 3}
+  },
+  {
+    "input": "Show me tasks containing \"meeting\"",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "meeting"}
+  },
+  {
+    "input": "What are my medium priority tasks?",
+    "expected_tool": "query_tasks",
+    "expected_args": {"priority": 2}
+  },
+  {
+    "input": "List tasks that are not done",
+    "expected_tool": "query_tasks",
+    "expected_args": {"is_completed": false}
+  },
+
+  {
+    "input": "Mark task as done",
+    "expected_tool": "update_task",
+    "expected_args": {}
+  },
+  {
+    "input": "Complete the task about groceries",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "groceries"}
+  },
+  {
+    "input": "Change priority of my report task to high",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "report"}
+  },
+  {
+    "input": "Update the task \"call mom\" to \"call dad\"",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "call mom"}
+  },
+  {
+    "input": "Mark everything as complete",
+    "expected_tool": "query_tasks",
+    "expected_args": {}
+  },
+  {
+    "input": "Set the exercise task to low priority",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "exercise"}
+  },
+  {
+    "input": "Change my \"pay bills\" task to medium priority",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "pay bills"}
+  },
+  {
+    "input": "I finished reading, mark it done",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "read book"}
+  },
+  {
+    "input": "Update task title from \"gym\" to \"workout\"",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "gym"}
+  },
+  {
+    "input": "Change due date of presentation task",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "presentation"}
+  },
+
+  {
+    "input": "Delete the task about groceries",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "groceries"}
+  },
+  {
+    "input": "Remove the completed tasks",
+    "expected_tool": "query_tasks",
+    "expected_args": {"is_completed": true}
+  },
+  {
+    "input": "Get rid of the \"call mom\" task",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "call mom"}
+  },
+  {
+    "input": "Delete the exercise task",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "exercise"}
+  },
+  {
+    "input": "Remove low priority tasks",
+    "expected_tool": "query_tasks",
+    "expected_args": {"priority": 3}
+  },
+  {
+    "input": "Delete all my tasks",
+    "expected_tool": "query_tasks",
+    "expected_args": {}
+  },
+  {
+    "input": "Get rid of the \"old report\" task",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "report"}
+  },
+  {
+    "input": "Remove the \"read book\" task",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "read book"}
+  },
+  {
+    "input": "Delete the birthday gift task",
+    "expected_tool": "query_tasks",
+    "expected_args": {"search_text": "birthday gift"}
+  },
+  {
+    "input": "Remove finished tasks",
+    "expected_tool": "query_tasks",
+    "expected_args": {"is_completed": true}
+  }
+]

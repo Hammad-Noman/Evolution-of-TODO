@@ -2,7 +2,8 @@
 
 **Feature Branch**: `003-conversational-ai-mcp`
 **Created**: 2025-12-30
-**Status**: Draft
+**Updated**: 2025-12-31
+**Status**: Implementation Ready
 **Input**: User description: "📝 Phase III Specification: Conversational AI & MCP Agents - Evolution to Intelligent Agent (200 Points)"
 
 ## User Scenarios & Testing *(mandatory)*
@@ -119,6 +120,549 @@ Users want their conversation history to persist across sessions so they can res
 - **Task**: Existing entity from Phase II. Now also accessible through conversational interface. Attributes remain unchanged (title, description, priority, completion status, user ownership, timestamps).
 
 - **User**: Existing entity from Phase II. Now has relationship to messages and sessions. Each user can have multiple conversation sessions and messages.
+
+## Technical Architecture *(implementation details)*
+
+### AI Agent Framework
+
+**Framework Selection**: OpenAI Agents SDK
+
+**Rationale**:
+- Native integration with OpenAI's function calling capabilities
+- Built-in support for tool definitions and execution
+- Mature SDK with robust error handling
+- Simplifies intent recognition through structured tool definitions
+
+### MCP Tool Architecture
+
+**Tool Structure Strategy**:
+
+1. **Registry Pattern**: Central `tool_registry` dictionary mapping tool names (e.g., `create_task`) to executable Python functions
+2. **Schema Definition**: JSON Schema auto-generated via Pydantic models that describe tool parameters to OpenAI API
+3. **Context Injection**: Dependency Injection pattern where tool execution wrapper automatically injects `current_user` and `db_session` (AI never provides these)
+
+**MCP Server Location**: Integrated into existing FastAPI backend (not a separate service)
+
+### MCP Tool Specifications
+
+#### 1. create_task
+**Purpose**: Create a new task from natural language input
+
+**AI Logic Flow**: "I need to add a task" → Calls `create_task` with extracted attributes
+
+**Schema**:
+```python
+class CreateTaskSchema(BaseModel):
+    title: str = Field(..., description="The main content of the task.")
+    priority: int = Field(1, description="Priority level: 1 (High), 2 (Medium), 3 (Low). Default is 1.")
+    due_date_text: Optional[str] = Field(None, description="Raw, unparsed text for due date (e.g., 'tomorrow', 'next week', 'in 3 days').")
+```
+
+**Implementation Notes**:
+- `user_id` is injected by backend, NOT provided by AI
+- `due_date_text` is parsed by `dateparser` library in tool wrapper to convert "next Monday" → precise datetime
+- Pydantic validation ensures priority is 1-3, title is non-empty
+- Business logic validation checks for future dates, reasonable title length
+
+#### 2. query_tasks (Critical - "The Eyes of the Agent")
+**Purpose**: Find tasks to answer questions or retrieve task IDs for updates/deletions
+
+**AI Logic Flow**: "What do I have to do?" or "Find the ID for 'Buy Milk'" → Calls `query_tasks`
+
+**Schema**:
+```python
+class QueryTasksSchema(BaseModel):
+    search_text: Optional[str] = Field(None, description="Filter tasks by text in the title.")
+    is_completed: Optional[bool] = Field(None, description="Filter by status: True (done) or False (pending).")
+    priority: Optional[int] = Field(None, description="Filter by specific priority (1-3).")
+    limit: int = Field(5, description="Max number of tasks to return. Default is 5.")
+```
+
+**Critical Role**: Without `query_tasks`, the AI is "blind" and cannot perform updates or deletions (needs UUIDs)
+
+**Typical Multi-Step Flow**:
+1. User: "Delete the milk task"
+2. Agent calls: `query_tasks(search_text="milk")`
+3. System returns: `[{id: "123-abc", title: "Buy Milk"}]`
+4. Agent calls: `delete_task(task_id="123-abc")`
+
+#### 3. update_task
+**Purpose**: Modify existing task (mark complete, change priority, update title)
+
+**AI Logic Flow**: "Mark 'Buy Milk' as done" → First `query_tasks` to find ID, then `update_task`
+
+**Schema**:
+```python
+class UpdateTaskSchema(BaseModel):
+    task_id: str = Field(..., description="The UUID of the task to update.")
+    is_completed: Optional[bool] = Field(None, description="Set to True to mark done, False to uncheck.")
+    priority: Optional[int] = Field(None, description="New priority level (1-3).")
+    title: Optional[str] = Field(None, description="New title if renaming the task.")
+```
+
+#### 4. delete_task
+**Purpose**: Permanently remove a task
+
+**AI Logic Flow**: "Delete the task about email" → First `query_tasks` to find ID, then `delete_task`
+
+**Schema**:
+```python
+class DeleteTaskSchema(BaseModel):
+    task_id: str = Field(..., description="The UUID of the task to delete.")
+```
+
+### Communication Architecture
+
+**Primary Communication Method**: REST API (HTTP POST)
+
+**Endpoint**: `POST /api/chat`
+
+**Request Payload**:
+```json
+{
+  "message": "What tasks do I have today?",
+  "session_id": "UUID_of_current_thread"
+}
+```
+
+**Response Payload**:
+```json
+{
+  "message": "You have 3 tasks today: ...",
+  "session_id": "UUID_of_current_thread",
+  "metadata": {
+    "tool_calls": [...],
+    "processing_time_ms": 1234
+  }
+}
+```
+
+**Rationale for REST-first approach**:
+- Simplicity & Security: Uses existing secure fetch client and HTTP-Only Cookie authentication mechanism
+- Meets latency requirement: Target <2s for simple queries is achievable with REST
+- Minimizes risk: No need to introduce complex WebSocket infrastructure during hackathon phase
+
+**Future Enhancement (Phase IV)**: WebSockets for streaming responses (typing effect) if response times exceed 2 seconds
+
+### Authentication Flow
+
+**Security Model**: HTTP-Only Cookie → JWT Validation → User Context Injection → Row-Level Security
+
+**Step-by-Step Flow**:
+
+1. **Frontend Initiates**: User sends message via Chat UI
+2. **Secure Transport**: Browser automatically includes HTTP-Only Cookie (JWT) with `POST /api/chat` request
+3. **FastAPI Authentication**: `get_current_user` dependency extracts JWT from cookie, validates signature, loads User object from database
+4. **Context Injection**: User object + db_session injected into Agent execution context
+5. **Tool Execution Security Gate**: Every MCP tool function includes `WHERE user_id = current_user.id` in database queries
+
+**Critical Security Implementation**:
+```python
+def delete_task(task_id: str, context: dict):
+    user_id = context['user'].id
+
+    # The security gate - ensures data isolation
+    db_session.query(Task).filter(
+        Task.id == task_id,
+        Task.user_id == user_id  # <-- CRITICAL: Row-level security
+    ).delete()
+    db_session.commit()
+```
+
+**Result**: Zero-trust architecture where user identity is passed internally by backend dependencies, guaranteeing strict data isolation (SC-007: 0% cross-user data access)
+
+### Natural Language Processing Strategy
+
+**Intent Recognition**: Handled directly by LLM via system prompts and tool definitions (no separate NLP pipeline)
+
+**Rationale**:
+- OpenAI's function calling is designed for intent recognition
+- System prompt defines agent's role and available tools
+- LLM naturally maps user intent to tool calls
+- Reduces complexity by avoiding separate NLP service
+
+**Temporal Parsing**: Use `dateparser` library for relative date conversion
+
+**Implementation**:
+1. LLM extracts raw text: "next Monday"
+2. MCP tool wrapper calls: `dateparser.parse("next Monday", settings={'RELATIVE_BASE': user_timezone_now})`
+3. Returns precise datetime: `2025-01-06 09:00:00`
+4. Validated datetime inserted into database
+
+**Parsing Failure Handling**: System asks for clarification (max 2 turns)
+
+**Strategy**:
+- **Low Confidence**: AI responds with "Did you mean X?" to clarify ambiguity
+- **Maximum Clarifications**: 2 turns (prevents frustrating loops)
+- **After 2 Failed Attempts**: Offer form-based fallback ("I'm having trouble understanding. Would you like to use the form instead?")
+
+**Validation Strategy**: Two-stage validation in MCP tool layer
+
+1. **Schema Validation (Automatic)**: Pydantic enforces data types, presence, numerical ranges
+2. **Business Logic Validation (Explicit)**: Custom checks for domain rules
+   - Priority must be 1-3
+   - Due dates must be in the future
+   - Title length 1-200 characters
+   - Task UUID must exist and belong to user
+
+### Conversation Context Management
+
+**Context Storage**: Full message history stored in database
+
+**Context Retrieval**: Token-based sliding window with FIFO pruning
+
+**Implementation**:
+1. Query last N messages by `session_id` and `created_at DESC`
+2. Calculate total tokens using `tiktoken` library
+3. If total exceeds limit (e.g., 4000 tokens), drop oldest messages until under limit
+4. Build context array: `[{role: "user", content: "..."}, {role: "assistant", content: "..."}]`
+5. Prepend system prompt defining agent role and available tools
+
+**Pronoun Resolution**: LLM handles via context (no explicit reference tracking)
+
+**Example**:
+```
+User: "Add a task 'Buy Milk'"
+Assistant: "I've created the task 'Buy Milk'"
+User: "Mark it as done"
+Assistant: [Reads full context, understands "it" = "Buy Milk", calls update_task]
+```
+
+**Context Window Management**:
+- **ASMP-003 Updated**: Context limited by token count (not message count) to ~4000 tokens
+- **Pruning Strategy**: Drop oldest messages first (FIFO)
+- **Database Retention**: All messages remain in database indefinitely (only pruned from LLM prompt)
+
+### Database Schema
+
+#### Message Table
+```sql
+CREATE TABLE message (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id UUID NOT NULL,
+    user_id UUID NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    metadata JSONB DEFAULT '{}'
+);
+
+-- Performance indexes
+CREATE INDEX idx_message_session_created ON message(session_id, created_at DESC);
+CREATE INDEX idx_message_user ON message(user_id);
+```
+
+**metadata Column Structure**:
+```json
+{
+  "tool_calls": [
+    {"function_name": "create_task", "arguments": {"title": "Buy Milk", "priority": 1}}
+  ],
+  "tool_results": [
+    {"status": "success", "task_id": "123-abc", "message": "Task created successfully"}
+  ],
+  "token_count": 245
+}
+```
+
+**Purpose**: Internal tracking for debugging, cost auditing, and transparency (not shown to end-user)
+
+#### Session Table
+```sql
+CREATE TABLE session (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+    started_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    ended_at TIMESTAMP NULL,
+    title VARCHAR(200) DEFAULT 'New Chat',
+    metadata JSONB DEFAULT '{}'
+);
+
+-- Performance indexes
+CREATE INDEX idx_session_user_started ON session(user_id, started_at DESC);
+```
+
+**title Field Strategy**:
+- **Initialization**: Set to first 50 characters of user's first message
+- **Future Enhancement (Phase IV)**: Async LLM call to generate semantic title ("Tasks for Next Week")
+
+**Session Lifecycle**:
+- **Primary End Trigger**: Timeout (24 hours of inactivity)
+- **Secondary Trigger**: User clicks "Start New Chat" button
+- **Implementation**: Logical state determined at retrieval time (not physical `ended_at` updates)
+- **Active Session Query**: `SELECT * FROM session WHERE user_id = ? AND (SELECT MAX(created_at) FROM message WHERE session_id = session.id) > NOW() - INTERVAL '24 hours'`
+
+#### Performance Indexes
+
+**Critical Indexes for Phase III**:
+
+1. **Context Retrieval (Most Critical)**:
+   - `message(session_id, created_at DESC)` - Composite index
+   - Optimizes: Fetch last N messages for context window
+
+2. **Security & Multi-User Isolation**:
+   - `session(user_id, started_at DESC)` - Composite index
+   - Optimizes: Fetch recent sessions for history sidebar
+
+3. **Foreign Key Performance**:
+   - `message(user_id)` - Single index
+   - `task(user_id)` - Single index
+   - Optimizes: User-specific queries and join efficiency
+
+4. **MCP Tool Optimization**:
+   - `task(user_id, is_completed, priority)` - Composite index
+   - Optimizes: `query_tasks` tool calls with filters
+
+### Security & Data Privacy
+
+#### Cross-User Data Access Prevention
+
+**Strategy**: Pass `user_id` in tool context + Backend enforcement in SQL queries
+
+**Implementation**:
+- Every MCP tool receives `context: dict` parameter with `context['user'].id`
+- Every database query includes: `WHERE user_id = context['user'].id`
+- SQLModel queries automatically filter by user_id
+- Result: Row-level security guarantee (SC-007: 0% cross-user access)
+
+#### Input Sanitization
+
+**PII Removal**: Strip sensitive patterns before sending to LLM
+- Credit card numbers (regex pattern)
+- Social security numbers
+- Email addresses (optional - may be legitimate task content)
+
+**Length Limiting**: Max 2000 characters per message
+- Prevents token exhaustion attacks
+- Protects against prompt injection via extremely long inputs
+
+**Injection Guardrails**:
+- Escape special characters in user input
+- Validate message format (JSON structure)
+- Use parameterized queries for all database operations
+
+#### Encryption at Rest
+
+**Conversation History Encryption**: Yes, required for Phase III
+
+**Rationale**: Conversations may contain sensitive task details (passwords, personal info, business data)
+
+**Implementation Options**:
+1. **Database-Level**: Enable Neon PostgreSQL's transparent data encryption (TDE)
+2. **Application-Level**: Encrypt `message.content` before storage using `cryptography` library
+   - Key stored in environment variable
+   - Decrypt on retrieval before sending to LLM
+
+**Recommended**: Database-level encryption (simpler, no key management complexity)
+
+#### Rate Limiting
+
+**Two-Layer Strategy**:
+
+1. **User-Level Rate Limiter** (Application Middleware):
+   - Algorithm: Sliding Log
+   - Limit: 20 requests/minute per user
+   - Purpose: Prevent abuse, protect infrastructure
+
+2. **Application-Level Rate Limiter** (External API Calls):
+   - Algorithm: Token Bucket + Exponential Backoff
+   - Limit: Adhere to OpenAI API rate limits (e.g., 3500 requests/minute)
+   - Purpose: Prevent service outages, control costs
+
+**Implementation**:
+```python
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+
+limiter = Limiter(key_func=get_remote_address)
+
+@app.post("/api/chat")
+@limiter.limit("20/minute")
+async def chat_endpoint(message: str, current_user: User = Depends(get_current_user)):
+    # ...
+```
+
+### Error Handling & Graceful Degradation
+
+#### Maximum Clarifying Questions
+**Limit**: 2 clarifying turns maximum
+
+**Implementation**:
+- Track clarification count in session metadata
+- After 2nd clarification attempt, if still ambiguous: defer or fail gracefully
+- Response: "I'm having difficulty understanding your request. Let's try a different approach. Would you like to use the task form instead?"
+
+#### Form Fallback Trigger
+**Strategy**: Hybrid (Failure Count + Complexity Detection)
+
+**Triggers**:
+1. **After N Failed Parsing Attempts**: 2 consecutive failures
+2. **Complexity Detection**: LLM confidence score below threshold (if available)
+3. **Error Type**: Ambiguity that cannot be resolved through clarification
+
+**User Experience**:
+```
+Assistant: "I'm having trouble understanding. Would you like to use the form instead?"
+[Show "Use Form" button]
+```
+
+#### LLM API Failure Handling
+**Three-Layered Resilience Strategy**:
+
+**Layer 1: Automated Retry with Exponential Backoff**
+- Transient network errors (timeouts, 5xx responses)
+- Retry sequence: 1s, 2s, 4s (max 3 attempts)
+- Implementation: `tenacity` library with exponential backoff
+
+**Layer 2: Fallback to Simpler/Faster Model**
+- If primary model (GPT-4) fails repeatedly
+- Fallback to faster model (GPT-3.5-turbo)
+- Maintains service availability at reduced capability
+
+**Layer 3: User Notification + Graceful Failure**
+- If all retry/fallback attempts fail
+- Show user-friendly message: "AI temporarily unavailable. Please try again or use the task form."
+- Log incident for monitoring
+
+**Implementation**:
+```python
+from tenacity import retry, stop_after_attempt, wait_exponential
+
+@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=4))
+async def call_openai_agent(messages: list):
+    try:
+        return await openai_agent.run(messages)
+    except OpenAIError as e:
+        if e.status_code >= 500:  # Server error - retry
+            raise
+        else:  # Client error - don't retry
+            return fallback_response(e)
+```
+
+#### Failed Parsing Logging
+**Strategy**: Structured Event Logging
+
+**Log Structure**:
+```json
+{
+  "event": "parsing_failure",
+  "user_id": "uuid",
+  "session_id": "uuid",
+  "user_input": "original message",
+  "error_type": "ambiguous_intent|missing_parameters|invalid_format",
+  "confidence_score": 0.45,
+  "timestamp": "2025-12-31T12:34:56Z"
+}
+```
+
+**Storage**: Dedicated logging service (not Message table) or structured log files
+
+**Purpose**:
+- Identify common failure patterns
+- Improve system prompts and tool definitions
+- Track progress toward 95% accuracy goal (SC-001)
+
+### Success Metrics Validation
+
+#### Common Phrasing Patterns Test Corpus
+
+**Test Corpus Required**: Yes, essential for development and validation
+
+**Intent Categories with Sample Patterns**:
+
+1. **create_task**:
+   - Imperative: "Add milk to my list", "Create a task to call Mom"
+   - Declarative: "I need to buy groceries", "Remember to finish the report"
+   - Question: "Can you add 'walk dog' to my tasks?"
+   - With attributes: "Add high priority task 'Email boss by Friday'"
+
+2. **query_tasks**:
+   - General: "What's on my to-do list?", "Show me my tasks"
+   - Filtered: "Show high-priority items", "What did I complete today?"
+   - Specific: "Did I finish the report?", "Is 'Buy Milk' on my list?"
+
+3. **update_task**:
+   - Completion: "Mark milk as done", "I completed the project"
+   - Priority: "Change report priority to high", "Make this urgent"
+   - Context-based: "Mark it as done" (requires pronoun resolution)
+
+4. **delete_task**:
+   - Direct: "Remove the milk task", "Delete 'Call John'"
+   - Context-based: "Delete that last item", "I don't need that anymore"
+
+**Corpus Dimensions**:
+- Syntax variation: Imperative, declarative, question form
+- Completeness: Full arguments vs. partial arguments requiring defaults
+- Ambiguity: Clear vs. requiring clarification
+
+**Usage**: Primary method for testing Agent reliability during development
+
+#### Production Accuracy Measurement
+
+**Hybrid, Layered Approach**:
+
+**Layer 1: Automated Validation (Component Accuracy)**
+- Unit tests on individual tool calls
+- Verify tool schemas match expected formats
+- Test Pydantic validation rules
+- Measure: Tool call success rate
+
+**Layer 2: Automated Task Success Rate (End-to-End Logic)**
+- Integration tests on full conversational workflows
+- Test: "Add milk" → verify task created with correct attributes
+- Test: "Show my tasks" → verify correct filtering and formatting
+- Measure: Workflow completion rate
+
+**Layer 3: User Feedback (Subjective Accuracy & UX)**
+- In-app feedback buttons: "Was this correct?" [Yes/No]
+- Optional feedback text: "What went wrong?"
+- Post-task survey: "Rate the AI assistant's helpfulness (1-5)"
+- Measure: User satisfaction score
+
+**Implementation**:
+- Structured event logging for all three layers
+- Track: `{intent_detected, tool_called, success/failure, user_feedback, timestamp}`
+- Dashboard displaying accuracy metrics vs. SC-001 goal (95%)
+
+#### False Positive Rate Target
+
+**Target**: Near-zero false positive rate (<1%)
+
+**Definition**: Creating unintended tasks or performing incorrect operations
+
+**Rationale**: False positives frustrate users more than false negatives
+- False Positive: AI creates task user didn't want → requires manual deletion, erodes trust
+- False Negative: AI asks for clarification → minor inconvenience, maintains trust
+
+**Strategy**: Prefer asking clarification over incorrect action
+- Implement confidence thresholds in tool call validation
+- If LLM confidence < 0.8, ask for confirmation before executing destructive operations (delete, update)
+- Log all operations for audit trail
+
+#### Analytics Implementation
+
+**Structured Event Logging for All Conversational Interactions**:
+
+**Event Types**:
+1. **message_received**: User input captured
+2. **intent_detected**: LLM's interpretation of user intent
+3. **tool_called**: Which MCP tool was invoked with what parameters
+4. **tool_result**: Success/failure + result data
+5. **user_feedback**: Explicit user feedback on AI response
+6. **parsing_failure**: Failed to understand user input
+
+**Storage**:
+- Option 1: Dedicated analytics service (e.g., Mixpanel, Amplitude)
+- Option 2: Database table `analytics_event` with JSONB column
+- Option 3: Structured log files parsed by log aggregation service
+
+**Monitoring Dashboard**:
+- Real-time accuracy metrics (SC-001: 95% goal)
+- Error rate trends
+- Most common failure patterns
+- User satisfaction scores
+
+**Purpose**: Track progress toward success criteria and identify improvement opportunities
 
 ## Success Criteria *(mandatory)*
 

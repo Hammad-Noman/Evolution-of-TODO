@@ -1,0 +1,432 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Conversational AI Chat API",
+    "description": "Phase III: Conversational interface for task management using OpenAI Agents SDK and MCP tools",
+    "version": "1.0.0",
+    "contact": {
+      "name": "TODO Hackathon Team"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8000",
+      "description": "Local development server"
+    }
+  ],
+  "paths": {
+    "/api/chat": {
+      "post": {
+        "summary": "Send conversational message to AI agent",
+        "description": "Processes natural language input and returns AI assistant response with optional tool executions. Creates, queries, updates, or deletes tasks based on user intent.",
+        "operationId": "sendMessage",
+        "tags": ["Chat"],
+        "security": [
+          {
+            "type": "apiKey",
+            "name": "HTTP-Only Cookie",
+            "in": "cookie",
+            "description": "JWT authentication via HTTP-Only cookie (from Better Auth)"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful chat interaction with AI response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - validation failed (message too long, empty message)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - JWT token missing or invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded - more than 20 requests per minute",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until next request is allowed",
+                "schema": {
+                  "type": "integer",
+                  "example": 45
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error - LLM API failure, database error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/feedback": {
+      "post": {
+        "summary": "Submit user feedback on AI response",
+        "description": "Records thumbs up/down feedback on assistant messages for accuracy tracking",
+        "operationId": "submitFeedback",
+        "tags": ["Chat"],
+        "security": [
+          {
+            "type": "apiKey",
+            "name": "HTTP-Only Cookie",
+            "in": "cookie"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Feedback submitted successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - invalid message_id or sentiment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - JWT token missing or invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/messages": {
+      "get": {
+        "summary": "Get conversation history for a session",
+        "description": "Retrieves all messages in a session for chat history or session restore. Messages are returned in chronological order.",
+        "operationId": "getSessionMessages",
+        "tags": ["Session"],
+        "security": [
+          {
+            "type": "apiKey",
+            "name": "HTTP-Only Cookie",
+            "in": "cookie"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUID of the session to retrieve messages from"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Messages retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionMessagesResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - JWT token missing or invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ChatRequest": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "Natural language message from user. Will be sanitized (truncated to 2000 chars, PII redacted)."
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional session UUID. If omitted, creates new session. If provided, continues existing conversation."
+          }
+        }
+      }
+    },
+      "ChatResponse": {
+        "type": "object",
+        "required": ["message", "session_id"],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "AI assistant's natural language response to user input. May contain markdown-formatted task lists or summaries."
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of current session. May be new session if session_id was omitted in request."
+          },
+          "metadata": {
+            "type": "object",
+            "properties": {
+              "tool_calls": {
+                "type": "array",
+                "description": "List of MCP tool calls made by AI agent (if any). Empty for simple queries without tool execution.",
+                "items": {
+                  "$ref": "#/components/schemas/ToolCall"
+                }
+              },
+              "processing_time_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Total processing time in milliseconds (includes LLM call, tool execution, database operations)."
+              },
+              "token_count": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Total tokens used for this interaction (system prompt + context + user message + LLM response)."
+              }
+            }
+          }
+        }
+      },
+      "ToolCall": {
+        "type": "object",
+        "required": ["tool_call", "result"],
+        "properties": {
+          "tool_call": {
+            "type": "object",
+            "required": ["function_name", "arguments"],
+            "properties": {
+              "function_name": {
+                "type": "string",
+                "enum": ["create_task", "query_tasks", "update_task", "delete_task"],
+                "description": "Name of MCP tool that was called."
+              },
+              "arguments": {
+                "type": "object",
+                "description": "Arguments passed to the tool (as parsed by LLM). Schema depends on tool (see MCP Tools contract)."
+              }
+            }
+          },
+          "result": {
+            "type": "object",
+            "description": "Result returned by the MCP tool execution (task_id, list of tasks, success flag, etc.)."
+          }
+        }
+      },
+      "FeedbackRequest": {
+        "type": "object",
+        "required": ["message_id", "sentiment"],
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of the assistant message being rated."
+          },
+          "sentiment": {
+            "type": "string",
+            "enum": ["up", "down"],
+            "description": "User feedback: 'up' (👍) for positive, 'down' (👎) for negative."
+          }
+        }
+      },
+      "FeedbackResponse": {
+        "type": "object",
+        "required": ["success"],
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "description": "true if feedback was successfully saved, false if saving failed."
+          }
+        }
+      },
+      "SessionMessagesResponse": {
+        "type": "object",
+        "required": ["messages", "session"],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "description": "List of messages in chronological order (oldest first). Includes both user and assistant messages.",
+            "items": {
+              "type": "object",
+              "required": ["id", "role", "content", "created_at"],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "UUID of the message."
+                },
+                "role": {
+                  "type": "string",
+                  "enum": ["user", "assistant"],
+                  "description": "Role of the message sender: 'user' (human) or 'assistant' (AI)."
+                },
+                "content": {
+                  "type": "string",
+                  "description": "Text content of the message. Assistant messages may contain markdown."
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "ISO 8601 timestamp when message was created."
+                },
+                "metadata": {
+                  "type": "object",
+                  "description": "Optional metadata (tool_calls, token_count). Not included for history endpoint to reduce payload size."
+                }
+              }
+            }
+          },
+          "session": {
+            "type": "object",
+            "required": ["id", "user_id", "started_at", "title"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUID of the session."
+              },
+              "user_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUID of user who owns this session (for validation)."
+              },
+              "started_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "ISO 8601 timestamp when session was created."
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Human-readable session title (first 50 chars of first message)."
+              },
+              "ended_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true,
+                "description": "ISO 8601 timestamp when session ended. NULL for active sessions."
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable error message describing what went wrong."
+          },
+          "code": {
+            "type": "string",
+            "enum": ["VALIDATION_ERROR", "UNAUTHORIZED", "RATE_LIMIT_EXCEEDED", "NOT_FOUND", "INTERNAL_ERROR", "LLM_ERROR"],
+            "description": "Machine-readable error code for programmatic handling."
+          },
+          "details": {
+            "type": "object",
+            "description": "Additional error details (e.g., field that failed validation, retry-after seconds)."
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Chat",
+      "description": "Conversational AI endpoints"
+    },
+    {
+      "name": "Session",
+      "description": "Session management endpoints"
+    }
+  ]
+}

@@ -1,0 +1,413 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MCP Tools for Task Management",
+    "description": "Model Context Protocol (MCP) tools wrapping Phase II task CRUD operations for OpenAI Agent integration. These are internal tools (not exposed as REST endpoints) called by AI agent with injected security context.",
+    "version": "1.0.0",
+    "contact": {
+      "name": "TODO Hackathon Team"
+    }
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "CreateTaskInput": {
+        "type": "object",
+        "required": ["title"],
+        "description": "Input parameters for create_task MCP tool. User_id is injected by backend (not provided by LLM).",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The main content of the task. This is what will appear in the task list."
+          },
+          "priority": {
+            "type": "integer",
+            "enum": [1, 2, 3],
+            "default": 1,
+            "description": "Priority level: 1 (High), 2 (Medium), 3 (Low). Default is High if not specified."
+          },
+          "due_date_text": {
+            "type": "string",
+            "nullable": true,
+            "description": "Raw, unparsed text for the due date (e.g., 'tomorrow', 'next week', 'in 3 days'). Will be parsed by backend using dateparser library."
+          }
+        }
+      },
+      "CreateTaskOutput": {
+        "type": "object",
+        "required": ["task_id"],
+        "description": "Output from create_task tool - confirms task was created and returns its UUID.",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of the newly created task."
+          },
+          "title": {
+            "type": "string",
+            "description": "Title of the created task (echoed for confirmation)."
+          },
+          "priority": {
+            "type": "integer",
+            "enum": [1, 2, 3],
+            "description": "Priority of the created task."
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Parsed due date in ISO 8601 format (if due_date_text was provided). NULL if no due date."
+          }
+        }
+      },
+      "QueryTasksInput": {
+        "type": "object",
+        "description": "Input parameters for query_tasks MCP tool. User_id is injected by backend.",
+        "properties": {
+          "search_text": {
+            "type": "string",
+            "nullable": true,
+            "description": "Filter tasks by text in the title. Uses ILIKE for case-insensitive partial matching. Example: 'milk' matches 'Buy Milk', 'Milky Way'."
+          },
+          "is_completed": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Filter tasks by completion status: true (completed), false (pending)."
+          },
+          "priority": {
+            "type": "integer",
+            "enum": [1, 2, 3],
+            "nullable": true,
+            "description": "Filter tasks by specific priority (1=High, 2=Medium, 3=Low)."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 5,
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Max number of tasks to return. Default is 5. Capped at 100 to prevent abuse. For user queries like 'show everything', use 100."
+          }
+        }
+      },
+      "QueryTasksOutput": {
+        "type": "array",
+        "description": "Output from query_tasks tool - list of matching tasks. The 'Eyes of the Agent' - used to find task IDs for updates/deletions.",
+        "items": {
+          "type": "object",
+          "required": ["id", "title"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUID of the task."
+            },
+            "title": {
+              "type": "string",
+              "description": "Task title."
+            },
+            "priority": {
+              "type": "integer",
+              "enum": [1, 2, 3],
+              "description": "Task priority."
+            },
+            "is_completed": {
+              "type": "boolean",
+              "description": "Task completion status."
+            },
+            "due_date": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true,
+              "description": "Task due date (ISO 8601 format)."
+            }
+          }
+        }
+      },
+      "UpdateTaskInput": {
+        "type": "object",
+        "required": ["task_id"],
+        "description": "Input parameters for update_task MCP tool. User_id is injected by backend.",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of the task to update. This is typically obtained from a prior query_tasks call."
+          },
+          "is_completed": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Set to true to mark task as done, false to mark as pending."
+          },
+          "priority": {
+            "type": "integer",
+            "enum": [1, 2, 3],
+            "nullable": true,
+            "description": "New priority level (1=High, 2=Medium, 3=Low). Only updates if provided."
+          },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "description": "New task title. Only updates if provided."
+          }
+        }
+      },
+      "UpdateTaskOutput": {
+        "type": "object",
+        "required": ["success"],
+        "description": "Output from update_task tool - confirms update was successful.",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "description": "true if task was updated successfully, false if task not found or ownership check failed."
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of the updated task (included on success)."
+          },
+          "updated_fields": {
+            "type": "array",
+            "description": "List of field names that were updated (e.g., ['is_completed', 'priority']). Empty if no fields were updated.",
+            "items": {
+              "type": "string",
+              "enum": ["title", "priority", "is_completed", "due_date"]
+            }
+          },
+          "error": {
+            "type": "string",
+            "nullable": true,
+            "description": "Error message if update failed (e.g., 'Task not found'). NULL on success."
+          }
+        }
+      },
+      "DeleteTaskInput": {
+        "type": "object",
+        "required": ["task_id"],
+        "description": "Input parameters for delete_task MCP tool. User_id is injected by backend.",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of the task to delete. This is typically obtained from a prior query_tasks call."
+          }
+        }
+      },
+      "DeleteTaskOutput": {
+        "type": "object",
+        "required": ["success"],
+        "description": "Output from delete_task tool - confirms task was deleted.",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "description": "true if task was deleted successfully, false if task not found or ownership check failed."
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID of the deleted task (included on success)."
+          },
+          "error": {
+            "type": "string",
+            "nullable": true,
+            "description": "Error message if deletion failed (e.g., 'Task not found'). NULL on success."
+          }
+        }
+      },
+      "ValidationError": {
+        "type": "object",
+        "required": ["error", "details"],
+        "description": "Error response for validation failures in MCP tools (e.g., invalid priority, past due date).",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable error message."
+          },
+          "details": {
+            "type": "object",
+            "description": "Validation error details (e.g., field name, constraint violated)."
+          },
+          "code": {
+            "type": "string",
+            "enum": ["VALIDATION_ERROR"],
+            "description": "Machine-readable error code."
+          }
+        }
+      },
+      "OwnershipError": {
+        "type": "object",
+        "required": ["success", "error"],
+        "description": "Error response when task ownership check fails (user trying to access another user's task).",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "description": "Always false for ownership errors."
+          },
+          "error": {
+            "type": "string",
+            "description": "Error message (e.g., 'Task not found or access denied')."
+          },
+          "code": {
+            "type": "string",
+            "enum": ["NOT_FOUND", "ACCESS_DENIED"],
+            "description": "Machine-readable error code for security logging."
+          }
+        }
+      },
+      "ToolExecutionResult": {
+        "description": "Union type representing any MCP tool output. Used internally by agent loop.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/CreateTaskOutput"
+          },
+          {
+            "$ref": "#/components/schemas/QueryTasksOutput"
+          },
+          {
+            "$ref": "#/components/schemas/UpdateTaskOutput"
+          },
+          {
+            "$ref": "#/components/schemas/DeleteTaskOutput"
+          },
+          {
+            "$ref": "#/components/schemas/ValidationError"
+          },
+          {
+            "$ref": "#/components/schemas/OwnershipError"
+          }
+        ]
+      }
+    }
+  },
+  "examples": {
+    "CreateTask": {
+      "summary": "Create a new task",
+      "description": "User says 'Add a high priority task to buy groceries'. Agent calls create_task with extracted parameters.",
+      "value": {
+        "tool_name": "create_task",
+        "input": {
+          "title": "buy groceries",
+          "priority": 1
+        },
+        "output": {
+          "task_id": "550e8400-e29b-41d4-a716-44665544000",
+          "title": "buy groceries",
+          "priority": 1,
+          "due_date": null
+        }
+      }
+    },
+    "QueryTasks": {
+      "summary": "Query tasks to find task IDs",
+      "description": "User says 'Delete the milk task'. Agent calls query_tasks to find milk task ID, then calls delete_task.",
+      "value": {
+        "tool_name": "query_tasks",
+        "input": {
+          "search_text": "milk"
+        },
+        "output": [
+          {
+            "id": "550e8400-e29b-41d4-a716-44665544000",
+            "title": "Buy Milk",
+            "priority": 1,
+            "is_completed": false,
+            "due_date": "2025-01-15T00:00:00Z"
+          }
+        ]
+      }
+    },
+    "UpdateTask": {
+      "summary": "Update task completion status",
+      "description": "User says 'Mark it as done'. Agent uses query_tasks to resolve 'it', then calls update_task.",
+      "value": {
+        "tool_name": "update_task",
+        "input": {
+          "task_id": "550e8400-e29b-41d4-a716-44665544000",
+          "is_completed": true
+        },
+        "output": {
+          "success": true,
+          "task_id": "550e8400-e29b-41d4-a716-44665544000",
+          "updated_fields": ["is_completed"],
+          "error": null
+        }
+      }
+    },
+    "DeleteTask": {
+      "summary": "Delete a task",
+      "description": "User says 'Delete the milk task'. Agent uses query_tasks to find milk task ID, then calls delete_task.",
+      "value": {
+        "tool_name": "delete_task",
+        "input": {
+          "task_id": "550e8400-e29b-41d4-a716-44665544000"
+        },
+        "output": {
+          "success": true,
+          "task_id": "550e8400-e29b-41d4-a716-44665544000",
+          "error": null
+        }
+      }
+    },
+    "MultiStepWorkflow": {
+      "summary": "Multi-step task creation with temporal parsing",
+      "description": "User says 'Remind me to email the report by Friday, make it high priority'. Agent calls create_task with temporal date parsing.",
+      "value": {
+        "steps": [
+          {
+            "tool_name": "create_task",
+            "input": {
+              "title": "email the report",
+              "priority": 1,
+              "due_date_text": "next Friday"
+            },
+            "output": {
+              "task_id": "660e8400-e29b-41d4-a716-44665544001",
+              "title": "email the report",
+              "priority": 1,
+              "due_date": "2025-01-10T00:00:00Z"
+            },
+            "note": "due_date_text 'next Friday' was parsed by dateparser to 2025-01-10 (next Friday from 2025-12-31)"
+          }
+        ]
+      }
+    },
+    "ValidationFailure": {
+      "summary": "Validation error - past due date",
+      "description": "User says 'Create a task for yesterday'. Due date parsing fails validation (must be future).",
+      "value": {
+        "tool_name": "create_task",
+        "input": {
+          "title": "old task",
+          "due_date_text": "yesterday"
+        },
+        "output": {
+          "error": "Due date must be in the future. Parsed 'yesterday' as 2024-12-30 which is in the past.",
+          "details": {
+            "field": "due_date_text",
+            "constraint": "must_be_future"
+          },
+          "code": "VALIDATION_ERROR"
+        }
+      }
+    },
+    "OwnershipError": {
+      "summary": "Security error - cross-user access attempt",
+      "description": "Malicious LLM hallucination tries to update task with fake user_id.",
+      "value": {
+        "tool_name": "update_task",
+        "input": {
+          "task_id": "770e8400-e29b-41d4-a716-44665544002",
+          "user_id": "fake-user-uuid-here",
+          "is_completed": true
+        },
+        "output": {
+          "success": false,
+          "error": "Task not found or access denied",
+          "code": "NOT_FOUND"
+        },
+        "note": "Security injection rejected user_id from arguments and used authenticated user_id from JWT instead. Cross-user data access prevented."
+      }
+    }
+  }
+}
